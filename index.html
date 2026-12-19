@@ -1,0 +1,305 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>車位管理系統</title>
+  <!-- 引入 LINE LIFF SDK -->
+  <script src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
+  <style>
+    * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+    body { margin: 0; padding: 16px; background: #f4f6f8; color: #222; }
+    .card { background: #fff; border-radius: 12px; padding: 16px; margin-bottom: 14px; box-shadow: 0 2px 8px rgba(0,0,0,0.06); }
+    h2 { margin: 0 0 12px; font-size: 18px; }
+    h3 { margin: 0 0 10px; font-size: 16px; }
+    label { display: block; font-size: 13px; color: #555; margin: 10px 0 4px; }
+    input, select { width: 100%; padding: 10px; border: 1px solid #d0d5dd; border-radius: 8px; font-size: 15px; }
+    button { width: 100%; padding: 11px; border: none; border-radius: 8px; font-size: 15px; font-weight: 600; cursor: pointer; margin-top: 12px; }
+    .btn-primary { background: #06c755; color: #fff; }
+    .btn-danger { background: #ef4444; color: #fff; }
+    .btn-secondary { background: #e5e7eb; color: #333; }
+    button:disabled { background: #cbd5e1; color: #64748b; cursor: not-allowed; }
+    .badge { display: inline-block; padding: 2px 8px; border-radius: 99px; font-size: 12px; font-weight: 600; margin-left: 6px; }
+    .badge-holiday { background: #fee2e2; color: #b91c1c; }
+    .badge-workday { background: #dcfce7; color: #15803d; }
+    .badge-small { background: #fef3c7; color: #92400e; }
+    .badge-open { background: #dbeafe; color: #1d4ed8; }
+    .badge-claimed { background: #f3f4f6; color: #4b5563; }
+    .release-item { border: 1px solid #e5e7eb; border-radius: 10px; padding: 12px; margin-top: 10px; }
+    .release-header { display: flex; justify-content: space-between; align-items: center; font-weight: 600; }
+    .meta { font-size: 13px; color: #555; margin-top: 4px; }
+    .hidden { display: none; }
+    #loading { text-align: center; padding: 40px 0; color: #666; }
+  </style>
+</head>
+<body>
+
+  <div id="loading">載入中，請稍候...</div>
+
+  <!-- 1. 首次綁定 / 自動註冊表單（方案 3） -->
+  <div id="registerView" class="card hidden">
+    <h2>👋 歡迎使用車位管理系統</h2>
+    <p class="meta">首次使用請填寫資料。若您在既有名單內將自動綁定，否則將自動開通「無固定車位」權限。</p>
+    <label>真實姓名 *</label>
+    <input type="text" id="regName" placeholder="例如：王小明" />
+    <label>車牌號碼 *</label>
+    <input type="text" id="regPlate" placeholder="例如：ABC-1234" />
+    <label>車型 *</label>
+    <select id="regCarType">
+      <option value="小車">小車（一般轎車 / 掀背車）</option>
+      <option value="大車">大車（休旅車 SUV / 廂型車）</option>
+    </select>
+    <label>聯絡電話</label>
+    <input type="tel" id="regPhone" placeholder="例如：0912-345-678" />
+    <button class="btn-primary" onclick="submitRegister()">送出並開始使用</button>
+  </div>
+
+  <!-- 2. 主畫面 -->
+  <div id="mainView" class="hidden">
+    <!-- 個人資訊卡片 -->
+    <div class="card">
+      <h2 id="userGreeting">你好</h2>
+      <div class="meta" id="userInfo"></div>
+    </div>
+
+    <!-- 選擇日期 -->
+    <div class="card">
+      <label style="margin-top:0;">查詢 / 操作日期</label>
+      <input type="date" id="datePicker" onchange="loadData()" />
+      <div id="dateBadge" style="margin-top:8px;"></div>
+    </div>
+
+    <!-- 固定車主釋出區塊（僅 Owner 顯示） -->
+    <div id="ownerReleaseCard" class="card hidden">
+      <h3>📤 釋出我的固定車位</h3>
+      <label>釋出原因</label>
+      <select id="releaseReason">
+        <option value="請假">請假</option>
+        <option value="車維修">車維修</option>
+        <option value="車保養">車保養</option>
+      </select>
+      <button class="btn-primary" onclick="submitRelease()">確認釋出當日車位</button>
+    </div>
+
+    <!-- 當日釋出車位清單 -->
+    <div class="card">
+      <h3>🅿️ 當日釋出車位清單</h3>
+      <div id="releaseList"></div>
+    </div>
+  </div>
+
+  <script>
+    // ======= 請替換為你的設定 =======
+    const LIFF_ID = '你的_LIFF_ID';
+    const GAS_URL = '你的_GAS_網頁應用程式網址';
+    // ================================
+
+    let currentUserId = '';
+    let currentUser = null;
+
+    // 取得今天日期 YYYY-MM-DD
+    function getTodayStr() {
+      const d = new Date();
+      const offset = d.getTimezoneOffset() * 60000;
+      return new Date(d.getTime() - offset).toISOString().split('T')[0];
+    }
+
+    async function callGAS(payload) {
+      const res = await fetch(GAS_URL, {
+        method: 'POST',
+        body: JSON.stringify(payload)
+      });
+      return await res.json();
+    }
+
+    async function sendGroupMsg(text) {
+      try {
+        if (liff.isInClient()) {
+          await liff.sendMessages([{ type: 'text', text }]);
+        }
+      } catch (e) {
+        console.warn('無法自動發送群組訊息（可能非從聊天室開啟或權限未開）:', e);
+      }
+    }
+
+    // 初始化 LIFF
+    async function init() {
+      try {
+        await liff.init({ liffId: LIFF_ID });
+        if (!liff.isLoggedIn()) {
+          liff.login();
+          return;
+        }
+        const profile = await liff.getProfile();
+        currentUserId = profile.userId;
+
+        document.getElementById('datePicker').value = getTodayStr();
+        await loadData();
+      } catch (err) {
+        document.getElementById('loading').innerText = '初始化失敗：' + err.message;
+      }
+    }
+
+    // 載入初始化與當日釋出資料
+    async function loadData() {
+      document.getElementById('loading').classList.remove('hidden');
+      document.getElementById('registerView').classList.add('hidden');
+      document.getElementById('mainView').classList.add('hidden');
+
+      const targetDate = document.getElementById('datePicker').value;
+      const data = await callGAS({
+        action: 'getInitData',
+        userId: currentUserId,
+        date: targetDate
+      });
+
+      document.getElementById('loading').classList.add('hidden');
+
+      if (!data.success) {
+        alert(data.message || '讀取失敗');
+        return;
+      }
+
+      if (!data.registered) {
+        document.getElementById('registerView').classList.remove('hidden');
+        return;
+      }
+
+      currentUser = data.user;
+      document.getElementById('mainView').classList.remove('hidden');
+
+      // 顯示個人資訊
+      const roleText = currentUser.role === 'Owner'
+        ? `固定車主（車位：${currentUser.defaultSpot}）`
+        : '無固定車位';
+      document.getElementById('userGreeting').innerText = `你好，${currentUser.name}`;
+      document.getElementById('userInfo').innerText = `${roleText} ｜ ${currentUser.carPlate}（${currentUser.carType}）`;
+
+      // 顯示平日 / 休假日標籤
+      const badgeEl = document.getElementById('dateBadge');
+      badgeEl.innerHTML = data.isHoliday
+        ? `<span class="badge badge-holiday">休假日（適用假日禁停規則）</span>`
+        : `<span class="badge badge-workday">工作日</span>`;
+
+      // 固定車主才顯示釋出卡片
+      if (currentUser.role === 'Owner' && currentUser.defaultSpot) {
+        document.getElementById('ownerReleaseCard').classList.remove('hidden');
+      } else {
+        document.getElementById('ownerReleaseCard').classList.add('hidden');
+      }
+
+      renderReleases(data.releases);
+    }
+
+    // 渲染當日釋出車位列表
+    function renderReleases(list) {
+      const container = document.getElementById('releaseList');
+      if (!list || list.length === 0) {
+        container.innerHTML = '<p class="meta">當日目前沒有釋出的車位。</p>';
+        return;
+      }
+
+      container.innerHTML = list.map(item => {
+        const isMine = item.ownerId === currentUserId;
+        const statusBadge = item.status === 'open'
+          ? `<span class="badge badge-open">開放認領</span>`
+          : `<span class="badge badge-claimed">已由 ${item.claimedByName} 認領</span>`;
+        const smallBadge = item.smallCarOnly
+          ? `<span class="badge badge-small">限停小車</span>`
+          : '';
+
+        let actionBtn = '';
+        if (item.status === 'open') {
+          if (isMine) {
+            actionBtn = `<button class="btn-danger" onclick="cancelRelease('${item.recordId}', '${item.spotId}', '${item.date}')">取消釋出（收回車位）</button>`;
+          } else if (item.canClaim) {
+            actionBtn = `<button class="btn-primary" onclick="claimSpot('${item.recordId}', '${item.spotId}', '${item.date}')">我要認領</button>`;
+          } else {
+            actionBtn = `<button disabled>${item.disableReason || '無法認領'}</button>`;
+          }
+        }
+
+        return `
+          <div class="release-item">
+            <div class="release-header">
+              <span>車位 ${item.spotId} ${smallBadge}</span>
+              ${statusBadge}
+            </div>
+            <div class="meta">原車主：${item.ownerName} ｜ 原因：${item.reason}</div>
+            ${actionBtn}
+          </div>
+        `;
+      }).join('');
+    }
+
+    // 送出首次綁定 / 註冊
+    async function submitRegister() {
+      const name = document.getElementById('regName').value.trim();
+      const carPlate = document.getElementById('regPlate').value.trim();
+      const carType = document.getElementById('regCarType').value;
+      const phone = document.getElementById('regPhone').value.trim();
+
+      if (!name || !carPlate) {
+        alert('請填寫真實姓名與車牌號碼');
+        return;
+      }
+
+      const res = await callGAS({
+        action: 'bindOrRegister',
+        userId: currentUserId,
+        name, carPlate, carType, phone
+      });
+      alert(res.message);
+      if (res.success) await loadData();
+    }
+
+    // 固定車主釋出車位
+    async function submitRelease() {
+      const date = document.getElementById('datePicker').value;
+      const reason = document.getElementById('releaseReason').value;
+      const res = await callGAS({
+        action: 'releaseSpot',
+        userId: currentUserId,
+        date, reason
+      });
+      alert(res.message);
+      if (res.success) {
+        await sendGroupMsg(`📢 車位釋出\n${currentUser.name} 因「${reason}」釋出 ${date} 的 ${currentUser.defaultSpot} 車位！`);
+        await loadData();
+      }
+    }
+
+    // 認領車位
+    async function claimSpot(recordId, spotId, date) {
+      if (!confirm(`確定要認領 ${date} 的 ${spotId} 車位嗎？`)) return;
+      const res = await callGAS({
+        action: 'claimSpot',
+        userId: currentUserId,
+        recordId
+      });
+      alert(res.message);
+      if (res.success) {
+        await sendGroupMsg(`✅ 車位認領\n${currentUser.name}（${currentUser.carPlate}）已認領 ${date} 的 ${spotId} 車位！`);
+      }
+      await loadData();
+    }
+
+    // 取消釋出
+    async function cancelRelease(recordId, spotId, date) {
+      if (!confirm(`確定要取消釋出並收回 ${date} 的 ${spotId} 車位嗎？`)) return;
+      const res = await callGAS({
+        action: 'cancelRelease',
+        userId: currentUserId,
+        recordId
+      });
+      alert(res.message);
+      if (res.success) {
+        await sendGroupMsg(`↩️ 取消釋出\n${currentUser.name} 已收回 ${date} 的 ${spotId} 車位。`);
+      }
+      await loadData();
+    }
+
+    init();
+  </script>
+</body>
+</html>
