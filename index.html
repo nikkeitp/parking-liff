@@ -140,7 +140,7 @@
       }
     }
 
-    // 載入初始化與當日釋出資料
+        // 載入初始化與當日釋出資料
     async function loadData() {
       document.getElementById('loading').classList.remove('hidden');
       document.getElementById('registerView').classList.add('hidden');
@@ -159,6 +159,36 @@
         alert(data.message || '讀取失敗');
         return;
       }
+
+      // ===== 新增：套用 Settings 動態參數 =====
+      if (data.settings) {
+        // 1. 限制可選日期範圍（今天 ～ 今天 + maxReleaseDays）
+        const dateInput = document.getElementById('datePicker');
+        if (dateInput && typeof data.settings.maxReleaseDays === 'number') {
+          const today = new Date();
+          const maxDate = new Date();
+          maxDate.setDate(today.getDate() + data.settings.maxReleaseDays);
+          const fmt = d => {
+            const offset = d.getTimezoneOffset() * 60000;
+            return new Date(d.getTime() - offset).toISOString().split('T')[0];
+          };
+          dateInput.min = fmt(today);
+          dateInput.max = fmt(maxDate);
+        }
+
+        // 2. 動態產生釋出原因下拉選單（並保留原本選中的項目）
+        const reasonSelect = document.getElementById('releaseReason');
+        if (reasonSelect && Array.isArray(data.settings.releaseReasons) && data.settings.releaseReasons.length > 0) {
+          const prevVal = reasonSelect.value;
+          reasonSelect.innerHTML = data.settings.releaseReasons
+            .map(r => `<option value="${r}">${r}</option>`)
+            .join('');
+          if (data.settings.releaseReasons.includes(prevVal)) {
+            reasonSelect.value = prevVal;
+          }
+        }
+      }
+      // =======================================
 
       if (!data.registered) {
         document.getElementById('registerView').classList.remove('hidden');
@@ -190,6 +220,7 @@
 
       renderReleases(data.releases);
     }
+
 
     // 渲染當日釋出車位列表
     function renderReleases(list) {
