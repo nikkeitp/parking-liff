@@ -278,7 +278,7 @@
           ? `<span class="badge badge-small">限停小車</span>`
           : '';
 
-        let actionBtn = '';
+      let actionBtn = '';
         if (item.status === 'open') {
           if (isMine) {
             actionBtn = `<button class="btn-danger" onclick="cancelRelease('${item.recordId}', '${item.spotId}', '${item.date}')">取消釋出（收回車位）</button>`;
@@ -287,6 +287,8 @@
           } else {
             actionBtn = `<button disabled>${item.disableReason || '無法認領'}</button>`;
           }
+        } else if (item.status === 'claimed' && currentUser && item.claimedByName === currentUser.name) {
+          actionBtn = `<button class="btn-secondary" onclick="unclaimSpot('${item.recordId}', '${item.spotId}', '${item.date}')">取消認領（重新釋出）</button>`;
         }
 
         return `
@@ -377,6 +379,21 @@
       alert(res.message);
       if (res.success) {
         await sendGroupMsg(`↩️ 取消釋出\n${currentUser.name} 已收回 ${date} 的 ${spotId} 車位。`);
+      }
+      await loadData();
+    }
+
+   // 認領人取消認領（重新釋出）
+    async function unclaimSpot(recordId, spotId, date) {
+      if (!confirm(`確定要取消認領 ${date} 的 ${spotId} 車位，並重新開放給他人嗎？`)) return;
+      const res = await callGAS({
+        action: 'unclaimSpot',
+        userId: currentUserId,
+        recordId
+      });
+      alert(res.message);
+      if (res.success) {
+        await sendGroupMsg(`🔄 重新釋出\n${currentUser.name} 已取消認領 ${date} 的 ${spotId} 車位，現已重新開放認領！`);
       }
       await loadData();
     }
