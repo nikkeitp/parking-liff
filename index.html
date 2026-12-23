@@ -36,6 +36,8 @@
     .cal-weekday { font-size: 12px; color: #666; padding: 4px 0; font-weight: 600; }
     .cal-day { min-height: 48px; border: 1px solid #e5e7eb; border-radius: 8px; padding: 4px 2px; font-size: 13px; cursor: pointer; display: flex; flex-direction: column; align-items: center; justify-content: space-between; background: #fff; }
     .cal-day.disabled { background: #f8fafc; color: #cbd5e1; cursor: default; border-color: #f1f5f9; }
+    .cal-day.holiday { background: #fef2f2; color: #b91c1c; border-color: #fecaca; }
+    .cal-day.holiday.disabled { background: #fef2f2; color: #fca5a5; border-color: #fee2e2; }
     .cal-day.selected { border: 2px solid #06c755; background: #f0fdf4; font-weight: 600; }
     .cal-badge { font-size: 10px; font-weight: 700; padding: 1px 5px; border-radius: 99px; background: #dbeafe; color: #1d4ed8; }
     .cal-empty { background: transparent; border: none; cursor: default; }
@@ -46,7 +48,7 @@
 
   <div id="loading">載入中，請稍候...</div>
 
-   <!-- 1. 首次綁定 / 自動註冊表單（僅姓名，無電話） -->
+  <!-- 1. 首次綁定 / 自動註冊表單（僅姓名，無電話） -->
   <div id="registerView" class="card hidden">
     <h2>👋 歡迎使用車位管理系統</h2>
     <p class="meta">首次使用請填寫姓名。若您在既有名單內將自動綁定，否則將自動開通「無固定車位」權限。</p>
@@ -109,7 +111,7 @@
   </div>
 
   <script>
-    // ======= 請替換為你的設定 =======
+  // ======= 請替換為你的設定 =======
     const LIFF_ID = '2013282103-Vl4PsXcc';
     const GAS_URL = 'https://script.google.com/macros/s/AKfycbzfemM40vAY25iKmI3R86jOLe6I1F-eiQ2wB0BrIwN-lMqG_YTjm6ww0w6fKYRbx-7G/exec';
     // ================================
@@ -117,6 +119,7 @@
     let currentUserId = '';
     let currentUser = null;
     let globalOpenCounts = {};
+    let globalHolidays = [];
     let globalMaxDays = 30;
     let calYear = new Date().getFullYear();
     let calMonth = new Date().getMonth(); // 0-11
@@ -164,7 +167,7 @@
       }
     }
 
-        // 載入初始化與當日釋出資料
+    // 載入初始化與當日釋出資料
     async function loadData() {
       document.getElementById('loading').classList.remove('hidden');
       document.getElementById('registerView').classList.add('hidden');
@@ -184,9 +187,8 @@
         return;
       }
 
-      // ===== 新增：套用 Settings 動態參數 =====
+      // 套用 Settings 動態參數
       if (data.settings) {
-        // 1. 限制可選日期範圍（今天 ～ 今天 + maxReleaseDays）
         const dateInput = document.getElementById('datePicker');
         if (dateInput && typeof data.settings.maxReleaseDays === 'number') {
           const today = new Date();
@@ -198,7 +200,7 @@
           };
           dateInput.min = fmt(today);
           dateInput.max = fmt(maxDate);
-           // 同步限制「釋出結束日期」的可選範圍，並預設帶入與查詢日相同（1 天）
+
           const endDateInput = document.getElementById('releaseEndDate');
           if (endDateInput) {
             const minEnd = dateInput.value || fmt(today);
@@ -208,7 +210,6 @@
           }
         }
 
-        // 2. 動態產生釋出原因下拉選單（並保留原本選中的項目）
         const reasonSelect = document.getElementById('releaseReason');
         if (reasonSelect && Array.isArray(data.settings.releaseReasons) && data.settings.releaseReasons.length > 0) {
           const prevVal = reasonSelect.value;
@@ -220,7 +221,6 @@
           }
         }
       }
-      // =======================================
 
       if (!data.registered) {
         document.getElementById('registerView').classList.remove('hidden');
@@ -240,26 +240,35 @@
       // 顯示平日 / 休假日標籤
       const badgeEl = document.getElementById('dateBadge');
       badgeEl.innerHTML = data.isHoliday
-        ? `<span class="badge badge-holiday">休假日（適用假日禁停規則）</span>`
+        ? `<span class="badge badge-holiday">休假日（不開放釋出）</span>`
         : `<span class="badge badge-workday">工作日</span>`;
 
-      // 固定車主才顯示釋出卡片
+      // 固定車主才顯示釋出卡片，且休假日鎖住按鈕
+      const releaseCard = document.getElementById('ownerReleaseCard');
+      const releaseBtn = releaseCard.querySelector('button');
       if (currentUser.role === 'Owner' && currentUser.defaultSpot) {
-        document.getElementById('ownerReleaseCard').classList.remove('hidden');
+        releaseCard.classList.remove('hidden');
+        if (data.isHoliday) {
+          releaseBtn.disabled = true;
+          releaseBtn.innerText = '休假日不開放釋出';
+        } else {
+          releaseBtn.disabled = false;
+          releaseBtn.innerText = '確認釋出車位';
+        }
       } else {
-        document.getElementById('ownerReleaseCard').classList.add('hidden');
+        releaseCard.classList.add('hidden');
       }
 
       renderReleases(data.releases);
-      
+
       globalOpenCounts = data.openCounts || {};
+      globalHolidays = data.holidays || [];
       globalMaxDays = (data.settings && data.settings.maxReleaseDays) ? data.settings.maxReleaseDays : 30;
       const picked = new Date((document.getElementById('datePicker').value || getTodayStr()) + 'T00:00:00');
       calYear = picked.getFullYear();
       calMonth = picked.getMonth();
       renderCalendar();
     }
-
 
     // 渲染當日釋出車位列表
     function renderReleases(list) {
@@ -278,7 +287,7 @@
           ? `<span class="badge badge-small">限停小車</span>`
           : '';
 
-      let actionBtn = '';
+        let actionBtn = '';
         if (item.status === 'open') {
           if (isMine) {
             actionBtn = `<button class="btn-danger" onclick="cancelRelease('${item.recordId}', '${item.spotId}', '${item.date}')">取消釋出（收回車位）</button>`;
@@ -288,7 +297,7 @@
             actionBtn = `<button disabled>${item.disableReason || '無法認領'}</button>`;
           }
         } else if (item.status === 'claimed' && currentUser && item.claimedByName === currentUser.name) {
-          actionBtn = `<button class="btn-secondary" onclick="unclaimSpot('${item.recordId}', '${item.spotId}', '${item.date}')">取消認領（重新釋出）</button>`;
+          actionBtn = `<button class="btn-primary" onclick="unclaimSpot('${item.recordId}', '${item.spotId}', '${item.date}')">取消認領（重新釋出）</button>`;
         }
 
         return `
@@ -304,7 +313,7 @@
       }).join('');
     }
 
-        // 送出首次綁定 / 註冊
+    // 送出首次綁定 / 註冊
     async function submitRegister() {
       const name = document.getElementById('regName').value.trim();
       const carPlate = document.getElementById('regPlate').value.trim();
@@ -352,7 +361,6 @@
       }
     }
 
-
     // 認領車位
     async function claimSpot(recordId, spotId, date) {
       if (!confirm(`確定要認領 ${date} 的 ${spotId} 車位嗎？`)) return;
@@ -368,7 +376,7 @@
       await loadData();
     }
 
-    // 取消釋出
+    // 原車主取消釋出
     async function cancelRelease(recordId, spotId, date) {
       if (!confirm(`確定要取消釋出並收回 ${date} 的 ${spotId} 車位嗎？`)) return;
       const res = await callGAS({
@@ -383,7 +391,7 @@
       await loadData();
     }
 
-   // 認領人取消認領（重新釋出）
+    // 認領人取消認領（重新釋出）
     async function unclaimSpot(recordId, spotId, date) {
       if (!confirm(`確定要取消認領 ${date} 的 ${spotId} 車位，並重新開放給他人嗎？`)) return;
       const res = await callGAS({
@@ -406,7 +414,7 @@
       renderCalendar();
     }
 
-    // 渲染月曆與每日剩餘車位數量
+    // 渲染月曆與每日剩餘車位數量（含假日變色）
     function renderCalendar() {
       document.getElementById('calTitle').innerText = `${calYear}年 ${calMonth + 1}月`;
       const grid = document.getElementById('calGrid');
@@ -423,12 +431,10 @@
       const maxStr = new Date(maxD.getTime() - offset).toISOString().split('T')[0];
       const selectedDate = document.getElementById('datePicker').value;
 
-      // 補齊月初空白格
       for (let i = 0; i < firstDay; i++) {
         html += `<div class="cal-empty"></div>`;
       }
 
-      // 填入每一天
       for (let d = 1; d <= daysInMonth; d++) {
         const mStr = String(calMonth + 1).padStart(2, '0');
         const dStr = String(d).padStart(2, '0');
@@ -436,7 +442,11 @@
         const inRange = (fullDate >= todayStr && fullDate <= maxStr);
         const count = globalOpenCounts[fullDate] || 0;
 
+        const isWeekend = (new Date(calYear, calMonth, d).getDay() === 0 || new Date(calYear, calMonth, d).getDay() === 6);
+        const isHol = inRange ? globalHolidays.includes(fullDate) : isWeekend;
+
         let cls = 'cal-day';
+        if (isHol) cls += ' holiday';
         if (!inRange) cls += ' disabled';
         if (fullDate === selectedDate) cls += ' selected';
 
