@@ -46,21 +46,19 @@
 
   <div id="loading">載入中，請稍候...</div>
 
-  <!-- 1. 首次綁定 / 自動註冊表單（方案 3） -->
+   <!-- 1. 首次綁定 / 自動註冊表單（僅姓名，無電話） -->
   <div id="registerView" class="card hidden">
     <h2>👋 歡迎使用車位管理系統</h2>
-    <p class="meta">首次使用請填寫資料。若您在既有名單內將自動綁定，否則將自動開通「無固定車位」權限。</p>
+    <p class="meta">首次使用請填寫姓名。若您在既有名單內將自動綁定，否則將自動開通「無固定車位」權限。</p>
     <label>真實姓名 *</label>
     <input type="text" id="regName" placeholder="例如：王小明" />
-    <label>車牌號碼 *</label>
+    <label>車牌號碼（未在名單內者請填寫）</label>
     <input type="text" id="regPlate" placeholder="例如：ABC-1234" />
-    <label>車型 *</label>
+    <label>車型</label>
     <select id="regCarType">
       <option value="小車">小車（一般轎車 / 掀背車）</option>
       <option value="大車">大車（休旅車 SUV / 廂型車）</option>
     </select>
-    <label>聯絡電話</label>
-    <input type="tel" id="regPhone" placeholder="例如：0912-345-678" />
     <button class="btn-primary" onclick="submitRegister()">送出並開始使用</button>
   </div>
 
@@ -304,28 +302,27 @@
       }).join('');
     }
 
-    // 送出首次綁定 / 註冊
+        // 送出首次綁定 / 註冊
     async function submitRegister() {
       const name = document.getElementById('regName').value.trim();
       const carPlate = document.getElementById('regPlate').value.trim();
       const carType = document.getElementById('regCarType').value;
-      const phone = document.getElementById('regPhone').value.trim();
 
-      if (!name || !carPlate) {
-        alert('請填寫真實姓名與車牌號碼');
+      if (!name) {
+        alert('請填寫真實姓名');
         return;
       }
 
       const res = await callGAS({
         action: 'bindOrRegister',
         userId: currentUserId,
-        name, carPlate, carType, phone
+        name, carPlate, carType
       });
       alert(res.message);
       if (res.success) await loadData();
     }
 
-        // 固定車主釋出車位（支援範圍，預設 1 天）
+    // 固定車主釋出車位（支援範圍，預設 1 天）
     async function submitRelease() {
       const startDate = document.getElementById('datePicker').value;
       const endDate = document.getElementById('releaseEndDate').value || startDate;
